@@ -360,6 +360,21 @@ final class Preferences {
         didSet { Keys.animatedSplits.write(animatedSplits, to: defaults) }
     }
 
+    /// Restore a local pane's saved scrollback when the app opens a session that
+    /// the server did not keep (a Mac restart, where the local server and its
+    /// sessions are gone). The server's own replay covers a session it kept, so a
+    /// saved file is consumed on restore and never stacks on a live session.
+    var restoreScrollback: Bool {
+        didSet { Keys.restoreScrollback.write(restoreScrollback, to: defaults) }
+    }
+
+    /// How many of the last lines of scrollback to save for a pane, clamped to
+    /// 100…100000. A pane's scrollback is plain text (libghostty's text dump drops
+    /// styling), so this bounds both the file size and the replay.
+    var scrollbackRestoreLines: Int {
+        didSet { Keys.scrollbackRestoreLines.write(scrollbackRestoreLines, to: defaults) }
+    }
+
     /// Presentation used by `peekSidebarWhenHidden`. The pinned sidebar is
     /// always the native split-view column.
     var sidebarPeekStyle: SidebarPeekStyle {
@@ -984,6 +999,8 @@ final class Preferences {
         cursorMorph = Keys.cursorMorph.read(defaults)
         cursorTrail = Keys.cursorTrail.read(defaults)
         animatedSplits = Keys.animatedSplits.read(defaults)
+        restoreScrollback = Keys.restoreScrollback.read(defaults)
+        scrollbackRestoreLines = Keys.scrollbackRestoreLines.read(defaults)
         sidebarPeekStyle = Keys.sidebarPeekStyle.read(defaults)
         windowOpacity = Keys.windowOpacity.read(defaults)
         windowBlurRadius = Keys.windowBlurRadius.read(defaults)
@@ -1178,6 +1195,12 @@ final class Preferences {
         static let cursorMorph = PreferenceStorageKey("macterm.terminal.cursorMorph", default: false)
         static let cursorTrail = PreferenceStorageKey("macterm.terminal.cursorTrail", default: false)
         static let animatedSplits = PreferenceStorageKey("macterm.terminal.animatedSplits", default: true)
+        static let restoreScrollback = PreferenceStorageKey("macterm.scrollback.restore", default: true)
+        static let scrollbackRestoreLines = PreferenceStorageKey(
+            "macterm.scrollback.restoreLines",
+            default: 1000,
+            normalize: { max(100, min(100_000, $0)) }
+        )
         static let sidebarPeekStyle = PreferenceStorageKey("macterm.sidebar.presentation", default: SidebarPeekStyle.resizeTerminal)
         static let windowOpacity = PreferenceStorageKey("macterm.window.opacity", default: 0.8)
         static let windowBlurRadius = PreferenceStorageKey("macterm.window.blurRadius", default: 50)

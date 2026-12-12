@@ -84,7 +84,13 @@ extension GhosttyTerminalNSView {
             logger.error("surface channel: the view has no pane")
             return
         }
-        let host = SurfaceChannelHost(view: self)
+        // `launch` is non-nil only for a local pane in channel mode (a remote
+        // pane passes nil), so it gates the scrollback restore to local panes.
+        let host = SurfaceChannelHost(
+            view: self,
+            paneID: paneID,
+            restoreScrollback: launch != nil && Preferences.shared.restoreScrollback
+        )
         let link = pane.sessionLink
         let input = link.attach(host, launch: launch)
         let route = PaneRoute(
@@ -140,6 +146,12 @@ final class SurfaceChannelHost: PaneSessionHost, @unchecked Sendable {
     private weak var view: GhosttyTerminalNSView?
     private let gridLock = NSLock()
     private var grid = PaneGrid(cols: 80, rows: 24)
+    /// The pane's id, for the scrollback restore. nil in a test.
+    private let paneID: UUID?
+    /// Whether this channel replays a saved scrollback. Captured on the main
+    /// actor at construction, so `paneScrollbackRestore` (which runs on the
+    /// session's queue) reads no `Preferences`.
+    private let restoreScrollback: Bool
     /// The pane's link. Set on the main actor before the first message.
     @MainActor weak var link: PaneLink?
     /// The session sends `notification` (the `notification` cap of its
@@ -147,9 +159,12 @@ final class SurfaceChannelHost: PaneSessionHost, @unchecked Sendable {
     /// build.
     @MainActor private(set) var sessionSendsNotifications = false
 
-    /// `view` is nil only in a test, which reads the link's events.
-    init(view: GhosttyTerminalNSView?) {
+    /// `view` is nil only in a test, which reads the link's events. The defaults
+    /// for `paneID` and `restoreScrollback` keep that test's call working.
+    init(view: GhosttyTerminalNSView?, paneID: UUID? = nil, restoreScrollback: Bool = false) {
         self.view = view
+        self.paneID = paneID
+        self.restoreScrollback = restoreScrollback
     }
 
     /// The id of the surface that owns this channel, nil in a test.
@@ -194,6 +209,21 @@ final class SurfaceChannelHost: PaneSessionHost, @unchecked Sendable {
             guard let base = buffer.baseAddress?.assumingMemoryBound(to: UInt8.self) else { return }
             ghostty_surface_feed(surface, base, UInt(buffer.count))
         }
+    }
+
+    /// The saved scrollback of this pane, wrapped as a dim banner, for the
+    /// session to feed before the first output of a session it did not keep.
+    /// Reads and deletes the file, so a restore happens once and never stacks on
+    /// a live session. Returns nil when the restore is off, there is no pane, no
+    /// file, or the file is empty. The session calls it on its own queue, not the
+    /// main actor, so it reads only the captured `paneID` and `restoreScrollback`
+    /// and touches no `Preferences` or view.
+    func paneScrollbackRestore() -> Data? {
+        guard restoreScrollback, let paneID else { return nil }
+        guard let saved = ScrollbackStore.consume(paneID: paneID) else { return nil }
+        let banner = ScrollbackText.restoredBanner(body: saved, timestamp: ScrollbackText.timestamp(for: Date()))
+        guard !banner.isEmpty else { return nil }
+        return Data(banner.utf8)
     }
 
     /// Sends a message of the session to the link, on the main actor.

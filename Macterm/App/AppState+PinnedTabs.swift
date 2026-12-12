@@ -467,6 +467,7 @@ extension AppState {
         refreshPinnedDeclarationsFromLiveTabs()
         refreshDesktopWidgetRecipes()
         persistState()
+        savePaneScrollbacks()
         writeWidgetLayout()
         // Nothing pinned and no file ever written this run → don't create
         // (or churn) pinned.yaml for users who never touch the feature. The
@@ -475,6 +476,29 @@ extension AppState {
         if !(pinnedRecords.isEmpty && pinnedLayoutLastWrittenText == nil) {
             writePinnedLayout()
         }
+    }
+
+    /// Saves each local pane's scrollback at quit, keyed by `Pane.id`, so the
+    /// next launch can replay it into a pane whose session the server did not
+    /// keep (a Mac restart). The server replays a session it kept, and the
+    /// restore consumes each file once, so a saved file never stacks on a live
+    /// session. Skipped when `Preferences.restoreScrollback` is off, and when
+    /// the model did not load, so a failed load cannot prune the saved files.
+    private func savePaneScrollbacks() {
+        guard Preferences.shared.restoreScrollback, model.data != nil else { return }
+        var live = Set<UUID>()
+        for (_, tab) in model.allTabs {
+            for pane in tab.splitRoot.allPanes() where !pane.isRemote {
+                // Keep the file of a pane that is in the model but drew no view
+                // this run, so a background tab's scrollback is not pruned.
+                live.insert(pane.id)
+                guard let view = SurfaceRegistry.shared.view(of: pane) else { continue }
+                guard let text = view.readText(scrollback: true) else { continue }
+                let trimmed = ScrollbackText.lastLines(text, maxLines: Preferences.shared.scrollbackRestoreLines)
+                ScrollbackStore.save(paneID: pane.id, text: trimmed)
+            }
+        }
+        ScrollbackStore.prune(keeping: live)
     }
 
     /// Poll hook: when any pinned pane's foreground name changed since the

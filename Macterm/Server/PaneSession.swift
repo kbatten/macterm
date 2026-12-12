@@ -71,6 +71,11 @@ protocol PaneSessionHost: AnyObject, Sendable {
     /// The endpoint has no connection to give, or the channel failed too
     /// often. The session stops. The pane has nothing to show.
     func paneGone()
+    /// A saved scrollback to replay, as bytes to feed before the first output
+    /// of a session the server did not keep (a session that died before the
+    /// pane reopened). Nil when there is nothing to restore. The session calls
+    /// it on its own queue, once, before the first output.
+    func paneScrollbackRestore() -> Data?
 }
 
 /// Where a surface sends what the user does: keys, pastes, replies, the size
@@ -108,6 +113,9 @@ extension PaneSessionHost {
     func paneLead(_: Bool?) {}
     func paneLinkLost() {}
     func paneInputUndelivered(_: Data) {}
+    func paneScrollbackRestore() -> Data? {
+        nil
+    }
 }
 
 /// One surface's view channel on a pane's session, local or on a host: it
@@ -234,6 +242,12 @@ actor PaneSession: PaneInputRoute {
     /// The last pause or resume of the channel. The next one waits for it,
     /// so that they reach the server in order.
     private var pausing: Task<Void, Never>?
+    /// Whether a saved scrollback waits to feed before the first output of a
+    /// session the server did not keep. Armed at the first attach of a session
+    /// with no resume point (a dead session, a Mac restart), and cleared on a
+    /// snapshot or a resume, so a restore never stacks on the server's own
+    /// replay. It survives a channel re-attach.
+    private var restorePending = false
 
     init(
         name: String,
@@ -522,6 +536,12 @@ actor PaneSession: PaneInputRoute {
                     if resuming == nil {
                         deliver { $0.paneFeed(Self.resetScreen) }
                         shown = 0
+                        // A session with no resume point may be one the server
+                        // did not keep (a dead session after a Mac restart).
+                        // Arm a saved-scrollback restore; a snapshot or a resume
+                        // cancels it, so it feeds only when the server sends
+                        // neither.
+                        restorePending = true
                     }
                     firstAttach = false
                 }
@@ -631,6 +651,15 @@ actor PaneSession: PaneInputRoute {
                 } else if !dropsOutput {
                     attachGrid = nil
                     offset = offset.map { $0 + UInt64(data.count) }
+                    if restorePending {
+                        // Feed the saved scrollback before the first real
+                        // output, on the same serial queue, so it lands ahead
+                        // of it. Clear the flag first: one restore per pane.
+                        restorePending = false
+                        deliver { host in
+                            if let restore = host.paneScrollbackRestore() { host.paneFeed(restore) }
+                        }
+                    }
                     deliver { $0.paneFeed(data) }
                     unfed = await waitForHost(unfed + data.count)
                 }
@@ -642,6 +671,9 @@ actor PaneSession: PaneInputRoute {
                     needsReset = false
                 }
                 dropsOutput = false
+                // The server is replaying: a saved scrollback would stack on
+                // its snapshot.
+                restorePending = false
                 held = Data()
                 // The screen changes: no offset until the snapshot is drawn.
                 offset = nil
@@ -726,6 +758,8 @@ actor PaneSession: PaneInputRoute {
                 // The bytes after the surface's offset follow: the screen
                 // and the scrollback stay.
                 needsReset = false
+                // The server kept the screen: no restore on top of it.
+                restorePending = false
                 offset = resumed.offset
             case .other:
                 break
