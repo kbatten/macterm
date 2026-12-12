@@ -443,11 +443,12 @@ final class RemoteHosts {
         configuration.declines.write(declined.sorted())
     }
 
-    /// What a new session on a host runs in: the folder, and the host's
-    /// environment settled for a terminal. The line is Macterm's note for the
-    /// pane when the folder was not there. nil when the host did not answer.
-    func createLaunch(link: RemoteServers.Link, directory: String) async -> (launch: PaneSession.Launch, note: String?)? {
-        guard let result = await link.run(HostCommands.createProbeArgv(directory: directory), timeout: .seconds(10)),
+    /// What a new session on a host runs in: the folder, the pane's own zsh
+    /// history (keyed by `paneID`), and the host's environment settled for a
+    /// terminal. The line is Macterm's note for the pane when the folder was
+    /// not there. nil when the host did not answer.
+    func createLaunch(link: RemoteServers.Link, directory: String, paneID: String) async -> (launch: PaneSession.Launch, note: String?)? {
+        guard let result = await link.run(HostCommands.createProbeArgv(directory: directory, paneID: paneID), timeout: .seconds(10)),
               result.code == 0
         else { return nil }
         return Self.parseCreateProbe(String(decoding: result.output.bytes, as: UTF8.self), directory: directory)

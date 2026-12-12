@@ -682,13 +682,13 @@ struct RemoteHostsTests {
             let pane = fixture.pane()
             let (link, create) = try await fixture.attach(pane)
             let directory = try #require(create)
-            let made = try #require(await fixture.hosts.createLaunch(link: link, directory: directory))
+            let made = try #require(await fixture.hosts.createLaunch(link: link, directory: directory, paneID: ""))
             #expect(made.note == nil)
             #expect(made.launch.cwd?.hasPrefix("/") == true)
             #expect(made.launch.env.contains("COLORTERM=truecolor"))
             #expect(made.launch.env.contains("TERM_PROGRAM=ghostty"))
             #expect(made.launch.env.contains { $0.hasPrefix("TERM=") })
-            let missing = try #require(await fixture.hosts.createLaunch(link: link, directory: "/no/such/folder/here"))
+            let missing = try #require(await fixture.hosts.createLaunch(link: link, directory: "/no/such/folder/here", paneID: ""))
             #expect(missing.note == "macterm: cannot cd to /no/such/folder/here")
         }
     }
@@ -842,11 +842,17 @@ struct RemoteHostsTests {
     @Test
     func the_probe_output_gives_the_folder_the_environment_and_a_note_when_the_folder_is_missing() throws {
         let found = try #require(RemoteHosts.parseCreateProbe(
-            "ok\n/srv/app\nTERM=xterm-256color\nHOME=/home/a\nnoise\n",
+            "ok\n/srv/app\nTERM=xterm-256color\nHOME=/home/a\nZDOTDIR=/home/a/.local/state/macterm/history/pane_1\nnoise\n",
             directory: "~/app"
         ))
         #expect(found.launch.cwd == "/srv/app")
-        #expect(found.launch.env == ["TERM=xterm-256color", "HOME=/home/a"])
+        // ZDOTDIR is the pane's history export. Its name is all letters, so the
+        // filter keeps it and the host's shell starts in the pane's folder.
+        #expect(found.launch.env == [
+            "TERM=xterm-256color",
+            "HOME=/home/a",
+            "ZDOTDIR=/home/a/.local/state/macterm/history/pane_1",
+        ])
         #expect(found.note == nil)
         let home = try #require(RemoteHosts.parseCreateProbe("home\n/home/a\nTERM=x\n", directory: "~/gone"))
         #expect(home.note == "macterm: cannot cd to ~/gone")
@@ -959,7 +965,7 @@ struct RemoteHostsTests {
             let (link, create) = try await attach(pane, prompts: prompts)
             var launch: PaneSession.Launch?
             if let create {
-                launch = try #require(await hosts.createLaunch(link: link, directory: create)).launch
+                launch = try #require(await hosts.createLaunch(link: link, directory: create, paneID: "")).launch
             }
             let host = RecordingPaneHost()
             let session = PaneSession(

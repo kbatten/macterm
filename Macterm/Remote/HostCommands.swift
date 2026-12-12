@@ -166,21 +166,27 @@ enum HostCommands {
     /// says if the folder is there (`ok`) or the pane falls back to the home
     /// folder (`home`), the second is the folder's physical path, and the rest
     /// is the environment after the same settling of `TERM`, `COLORTERM` and
-    /// `TERM_PROGRAM` that a pane's script did. Never sources a profile.
+    /// `TERM_PROGRAM` that a pane's script did. Between the folder line and the
+    /// environment it makes the pane's own zsh history folder on the host and
+    /// exports `ZDOTDIR` for it (`PaneHistory.remoteSetupScript`), which only
+    /// zsh reads. Never sources a profile.
     /// `session.create` has no shell to expand a `~`, so the host resolves it.
-    /// The folder is `$1`, so no shell parses it. No ssh pty gave the server
-    /// a TERM, and a shell may set a `dumb` one that it does not export: the
-    /// first line replaces it, and exports the result.
+    /// The folder is `$1` and the pane id is `$2`, so no shell parses either. No
+    /// ssh pty gave the server a TERM, and a shell may set a `dumb` one that it
+    /// does not export: the first line replaces it, and exports the result.
     static let createProbeScript =
         "case \"$TERM\" in \"\"|dumb) TERM=xterm-256color; infocmp xterm-ghostty >/dev/null 2>&1 && TERM=xterm-ghostty;; esac; "
             + "export TERM; "
             + remoteTermPreamble + remoteColorPreamble + remoteTerminalProgramPreamble
             + "d=$1; " + expandTilde + " "
-            + "if cd \"$d\" 2>/dev/null; then echo ok; else echo home; cd; fi; pwd -P; env"
+            + "if cd \"$d\" 2>/dev/null; then echo ok; else echo home; cd; fi; pwd -P; "
+            + PaneHistory.remoteSetupScript()
+            + "env"
 
-    /// The `command.run` argv of `createProbeScript` for a folder.
-    static func createProbeArgv(directory: String) -> [String] {
-        ["/bin/sh", "-c", createProbeScript, "sh", directory]
+    /// The `command.run` argv of `createProbeScript` for a folder and a pane.
+    /// The folder is `$1` and the pane id is `$2`, so no shell parses either.
+    static func createProbeArgv(directory: String, paneID: String) -> [String] {
+        ["/bin/sh", "-c", createProbeScript, "sh", directory, paneID]
     }
 
     /// Whether a folder is on the host, before a new remote project is added

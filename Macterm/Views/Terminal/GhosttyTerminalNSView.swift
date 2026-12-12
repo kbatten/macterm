@@ -755,7 +755,19 @@ final class GhosttyTerminalNSView: NSView, ScrollbarSurface {
         // Extra environment variables. The array of key/value structs points at
         // buffers owned above; hold it in a local that outlives the call.
         var envVars: [ghostty_env_var_s] = []
-        let environment = (env ?? [:]).merging(launch.environment) { _, new in new }
+        var environment = (env ?? [:]).merging(launch.environment) { _, new in new }
+        // Per-pane zsh history. Point ZDOTDIR at one folder per pane, so the
+        // pane keeps its own .zsh_history. libghostty resolves this env for a
+        // local pane (ghostty_surface_new) and a channel pane
+        // (ghostty_launch_resolve). Its zsh setup keeps an existing ZDOTDIR in
+        // GHOSTTY_ZSH_ZDOTDIR, so the shell integration still loads. Only zsh
+        // reads ZDOTDIR. A pane that already has ZDOTDIR keeps it.
+        if environment["ZDOTDIR"] == nil,
+           ((shell ?? CustomPaletteRunner.loginShell) as NSString).lastPathComponent == "zsh",
+           let zdotdir = PaneHistory.ensureLocal(paneID: paneID)
+        {
+            environment["ZDOTDIR"] = zdotdir.path
+        }
         if !environment.isEmpty {
             for (key, value) in environment {
                 guard let k = cString(key), let v = cString(value) else { continue }

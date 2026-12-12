@@ -293,7 +293,7 @@ final class RemotePaneDriver {
                 undelivered = Data()
                 end = await runPlain(arguments)
             case let .channel(link, create):
-                end = await runChannel(link: link, create: create)
+                end = await runChannel(link: link, create: create, paneID: pane.id.uuidString)
             }
             teardown()
             // The driver stopped while the session's reading ended: it says
@@ -331,9 +331,9 @@ final class RemotePaneDriver {
         each { $0.paneExited(code: nil, signal: nil) }
     }
 
-    private func runChannel(link: RemoteServers.Link, create: String?) async -> End {
+    private func runChannel(link: RemoteServers.Link, create: String?, paneID: String) async -> End {
         if let create {
-            guard let made = await hosts.createLaunch(link: link, directory: create) else {
+            guard let made = await hosts.createLaunch(link: link, directory: create, paneID: paneID) else {
                 return Task.isCancelled ? .done : .lost
             }
             guard !Task.isCancelled else { return .done }

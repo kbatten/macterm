@@ -96,7 +96,11 @@ struct HostCommandsTests {
     func the_create_probe_reaches_each_folder() throws {
         let home = try Home()
         for (sent, made) in Self.folders {
-            let result = try Self.run(HostCommands.createProbeArgv(directory: sent), environment: home.environment, in: home.url)
+            let result = try Self.run(
+                HostCommands.createProbeArgv(directory: sent, paneID: ""),
+                environment: home.environment,
+                in: home.url
+            )
             let lines = result.output.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
             #expect(lines.first == "ok", "\(sent)")
             #expect(lines.dropFirst().first == home.expected(made), "\(sent): \(result.output)")
@@ -108,9 +112,40 @@ struct HostCommandsTests {
     func the_create_probe_falls_back_to_home_for_a_missing_or_hostile_folder() throws {
         let home = try Home()
         for sent in ["/no/such/folder", "~$(touch pwned)/x", "~`touch pwned`", "~a b/c", "/x;touch pwned"] {
-            let result = try Self.run(HostCommands.createProbeArgv(directory: sent), environment: home.environment, in: home.url)
+            let result = try Self.run(
+                HostCommands.createProbeArgv(directory: sent, paneID: ""),
+                environment: home.environment,
+                in: home.url
+            )
             let lines = result.output.split(separator: "\n").map(String.init)
             #expect(Array(lines.prefix(2)) == ["home", home.url.path], "\(sent)")
+        }
+        #expect(home.nothingRan)
+    }
+
+    @Test
+    func the_create_probe_sets_up_the_pane_history_on_the_host() throws {
+        // A real pane id makes the probe write the pane's four dotfiles on the
+        // host and export ZDOTDIR for them, between the folder line and env.
+        let home = try Home()
+        let paneID = UUID()
+        let result = try Self.run(
+            HostCommands.createProbeArgv(directory: "~", paneID: paneID.uuidString),
+            environment: home.environment,
+            in: home.url
+        )
+        let lines = result.output.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        // The folder lines stay first: the history segment prints nothing.
+        #expect(lines.first == "ok")
+        #expect(lines.dropFirst().first == home.url.path)
+
+        let expectedZdotdir = "\(home.url.path)/\(PaneHistory.remoteHistoryRoot)/pane_\(paneID.uuidString)"
+        #expect(result.output.contains("ZDOTDIR=\(expectedZdotdir)\n"))
+
+        let historyDir = URL(fileURLWithPath: expectedZdotdir, isDirectory: true)
+        for file in PaneHistory.dotfiles {
+            let text = try String(contentsOf: historyDir.appendingPathComponent(file.name), encoding: .utf8)
+            #expect(text == file.content)
         }
         #expect(home.nothingRan)
     }
@@ -121,7 +156,7 @@ struct HostCommandsTests {
         let home = try Home()
         var environment = home.environment
         environment["PATH"] = "/nonexistent"
-        _ = try Self.run(HostCommands.createProbeArgv(directory: "~$(touch pwned)"), environment: environment, in: home.url)
+        _ = try Self.run(HostCommands.createProbeArgv(directory: "~$(touch pwned)", paneID: ""), environment: environment, in: home.url)
         #expect(home.nothingRan)
     }
 
@@ -169,7 +204,11 @@ struct HostCommandsTests {
         let real = try #require(realpath(FileManager.default.homeDirectory(forUser: user)?.path ?? "", nil))
         defer { free(real) }
         let expected = String(cString: real)
-        let probe = try Self.run(HostCommands.createProbeArgv(directory: "~\(user)"), environment: home.environment, in: home.url)
+        let probe = try Self.run(
+            HostCommands.createProbeArgv(directory: "~\(user)", paneID: ""),
+            environment: home.environment,
+            in: home.url
+        )
         #expect(probe.output.split(separator: "\n").prefix(2).map(String.init) == ["ok", expected])
         for loginShell in ["/bin/sh", "/bin/csh"] {
             let result = try Self.run([loginShell, "-c", plain("~\(user)")], environment: home.environment, in: home.url)
