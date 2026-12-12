@@ -125,7 +125,6 @@
 				<string>sol</string>
 				<string>cue</string>
 				<string>jsonc</string>
-				<string>json5</string>
 				<string>gradle</string>
 				<string>groovy</string>
 				<string>cmake</string>
