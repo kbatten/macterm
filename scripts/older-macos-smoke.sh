@@ -210,7 +210,7 @@ elif [ "$MAJOR" -ge 26 ]; then
   if ! wait_until 60 "the adaptive icon" icon_painted; then
     # Run the helper by hand, so its own error is in the log.
     catalog="$APP/Contents/Resources/Assets.car"
-    request='{"catalogPath":"'"$catalog"'","iconName":"AppIcon","appearance":"dark","backgroundTop":{"red":0.1,"green":0.1,"blue":0.12},"backgroundBottom":{"red":0.07,"green":0.07,"blue":0.08},"layers":[{"red":0.41,"green":0.43,"blue":0.49},{"red":0.6,"green":0.62,"blue":0.68},{"red":0.8,"green":0.81,"blue":0.82},{"red":0.8,"green":0.81,"blue":0.82}],"pixels":256}'
+    request='{"catalogPath":"'"$catalog"'","iconName":"AppIcon","appearance":"dark","backgroundTop":{"red":0.1,"green":0.1,"blue":0.12},"backgroundBottom":{"red":0.07,"green":0.07,"blue":0.08},"layers":[null],"pixels":256}'
     "$APP/Contents/Helpers/macterm-icon-renderer" "$request" >/dev/null || echo "the helper exited with $?" >&2
     # The app's own log says what it decided, or why the render failed.
     echo "the app's adaptive icon log:" >&2

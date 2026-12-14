@@ -43,7 +43,7 @@ final class AdaptiveIconController {
     }
 
     /// What the preview in Settings shows: the Dock's icon for the current
-    /// state, and why it is not in the theme's colors (`StandIn.previewLine`).
+    /// state, and the other appearance's while the preview is on screen.
     struct Preview: Equatable {
         var icons: [PreviewIcon] = []
         var standIn: AdaptiveIcon.StandIn?
@@ -275,8 +275,8 @@ final class AdaptiveIconController {
             return .bundled(.unavailable)
         }
         guard let paint = AdaptiveIcon.paint(for: theme) else {
-            note("off (the theme has no gray for the lid)")
-            return .bundled(.noLidGray)
+            note("off (the theme's palette cannot be read)")
+            return .bundled(.unavailable)
         }
         guard let request = request(for: appearance, paint: paint) else {
             note("off (the bundle has no Assets.car)")

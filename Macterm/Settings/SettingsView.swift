@@ -1352,8 +1352,6 @@ private struct AppearanceSettings: View {
                         Text("The Dock icon shows the colors of your terminal theme. This has no effect in the Clear or Tinted icon style.")
                             .settingsDescription()
                     }
-
-                    AdaptiveIconPreview.Footnote()
                 }
             }
 

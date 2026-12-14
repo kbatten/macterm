@@ -1,20 +1,16 @@
 // Draws Macterm's document icon: the page that Finder shows for a file that
 // opens with Macterm by default (`CFBundleTypeIconFile` in Info.plist).
 //
-// The page is the app icon's screen, in the page's shape, with none of its
-// cross: one glass pane over the whole page. Behind the glass, a grid of
-// characters covers the page, and its density is the gradient: heavy
-// characters at the top thin out to dots at the bottom, in one color. The
-// colors come from `Macterm/AppIcon.icon`. The page outline
-// follows the system's generic document (`NSWorkspace.icon(for:)` at 1024 px,
-// measured on macOS 27).
+// The page is the app icon's artwork, in the page's shape, under one glass
+// pane: the dark mosaic and the chevron of `Macterm/AppIcon.icon`, on the
+// icon's own background fill. The page outline follows the system's generic
+// document (`NSWorkspace.icon(for:)` at 1024 px, measured on macOS 27).
 //
-// The page is real Liquid Glass. The script compiles its own copy of the icon,
-// with the pane and the characters drawn again for the page, and without the
-// cross, its shade and the screen's gradient (`leftOut`): in a region of the
-// icon's canvas with the page's shape, inside the frames.
-// `macterm-icon-renderer` (the adaptive icon's helper) draws that copy, and the
-// script lays the region over the page.
+// The page is real Liquid Glass. The script compiles its own copy of the icon
+// with `actool`, asks `macterm-icon-renderer` (the adaptive icon's helper) to
+// draw that copy in real glass, and lays the page's region of the render over
+// the page. The request paints no layer fill, so each group keeps its own
+// artwork.
 //
 // Usage: swift scripts/document-icon/render.swift <AppIcon.icon> <macterm-icon-renderer> <out.iconset>
 
@@ -52,7 +48,8 @@ struct IconFile: Decodable {
     }
 
     struct Layer: Decodable {
-        var fill: Fill
+        /// A glass layer over the artwork has no fill of its own.
+        var fill: Fill?
         var imageName: String
         var name: String
         var position: Position
@@ -66,8 +63,6 @@ struct IconFile: Decodable {
 
     struct Group: Decodable {
         var layers: [Layer]
-        var name: String
-        var position: Position
     }
 
     var fill: Fill
@@ -87,18 +82,12 @@ func color(_ text: String) -> CGColor {
 
 let icon = try JSONDecoder().decode(IconFile.self, from: Data(contentsOf: iconURL.appendingPathComponent("icon.json")))
 
-/// The layers of the app icon that the page leaves out: the cross, its shade
-/// and the screen's gradient. Each group keeps at least one layer, so the copy
-/// has the app icon's groups, as the helper requires.
-func leftOut(_ name: String) -> Bool {
-    name.hasPrefix("cross") || name == "screen-gradient"
+/// The page's color: the fill of the icon itself, the color that the adaptive
+/// icon paints behind the artwork for the eyesclosed theme.
+guard let solid = icon.fill.solid else {
+    fail("expected a solid top-level fill in icon.json")
 }
-/// The page's color: the app icon's lid, the fill of its screen's gradient
-/// layer, the lighter end of the app icon's screen.
-guard let lidFill = icon.groups.flatMap(\.layers).first(where: { $0.name == "screen-gradient" })?.fill.solid else {
-    fail("expected a screen-gradient layer with a solid fill in icon.json")
-}
-let background = color(lidFill)
+let background = color(solid)
 
 /// The icon canvas is 1024 pt.
 let iconCanvas = 1024.0
@@ -118,13 +107,13 @@ let foldY = page.minY + (page.maxX - foldX)
 let foldRadius = 28.0
 
 /// The region of the app icon's canvas that becomes the page: the page's
-/// shape, inside the frames, so that no ring shows.
+/// shape, in the middle of the canvas, inside the icon's body (824 of 1024
+/// px), so that the crop touches no edge of the render.
 let regionHeight = 800.0
 let region = CGRect(
     x: iconCanvas / 2 - regionHeight * page.width / page.height / 2, y: (iconCanvas - regionHeight) / 2,
     width: regionHeight * page.width / page.height, height: regionHeight
 )
-let regionScale = region.height / page.height
 
 /// `color` moved `amount` of the way to `target`, in Display P3. An amount
 /// outside 0…1 extrapolates.
@@ -133,123 +122,6 @@ func blend(_ color: CGColor, toward target: CGColor, by amount: Double) -> CGCol
     let to = target.converted(to: p3, intent: .defaultIntent, options: nil)!.components!
     let mixed: [CGFloat] = (0 ..< 3).map { from[$0] + (to[$0] - from[$0]) * amount } + [1]
     return CGColor(colorSpace: p3, components: mixed)!
-}
-
-// MARK: - The characters
-
-/// The character grid of the page, as `scripts/app-icon/characters.swift`
-/// draws the app icon's: the same ramp, density, dither and spacing. The
-/// cells are a little smaller than the icon's, as the page is.
-enum Characters {
-    static let ramp: [[String]] = [
-        [" "], [".", "·"], [":", "␣", "-"], ["⌃", "+", "="], ["⌥", "*", "←"],
-        ["⇧", "⏎", "⇥"], ["#", "⌫", "⎋"], ["%", "@", "⌦"], ["⌘"],
-    ]
-    static let spacing = 1.6
-    static let cellHeight = 96.0
-    static let densityTop = 0.85
-    static let densityBottom = 0.05
-    static let dither = 3.0
-    static let seed: UInt64 = 3
-    /// The grid turns clockwise by this many degrees about the page's middle,
-    /// as the app icon's characters turn with its cross (`crossAngle`).
-    static let angle = 8.0
-}
-
-/// A random value in 0..<1 for each cell.
-func hash(_ x: Int, _ y: Int) -> Double {
-    var h = UInt64(bitPattern: Int64(x)) &* 0x9E37_79B9_7F4A_7C15 ^ UInt64(bitPattern: Int64(y)) &* 0xC2B2_AE3D_27D4_EB4F ^ Characters.seed
-    h = (h ^ (h >> 30)) &* 0xBF58_476D_1CE4_E5B9
-    h = (h ^ (h >> 27)) &* 0x94D0_49BB_1331_11EB
-    h ^= h >> 31
-    return Double(h >> 11) / Double(1 << 53)
-}
-
-let characterFont = CTFontCreateWithName("SFMono-Medium" as CFString, Characters.cellHeight * 0.8, nil)
-let cellWidth: Double = {
-    var glyph = CGGlyph()
-    var advance = CGSize.zero
-    var letter = UniChar(UInt8(ascii: "M"))
-    CTFontGetGlyphsForCharacters(characterFont, &letter, &glyph, 1)
-    CTFontGetAdvancesForGlyphs(characterFont, .horizontal, &glyph, &advance, 1)
-    return Double(advance.width) * Characters.spacing
-}()
-
-/// Draws the page's characters in page points, y down, in `color`. The
-/// context maps page points to its own space. The grid turns by
-/// `Characters.angle`, and it runs two cells past the page on every side, so
-/// the turned grid still covers the page's corners.
-func drawCharacters(in context: CGContext, color: CGColor) {
-    let rows = Int((page.height / Characters.cellHeight).rounded(.up))
-    let columns = Int((page.width / cellWidth).rounded(.up))
-    // Points run down, so a positive angle turns clockwise.
-    context.saveGState()
-    defer { context.restoreGState() }
-    context.translateBy(x: page.midX, y: page.midY)
-    context.rotate(by: Characters.angle * .pi / 180)
-    context.translateBy(x: -page.midX, y: -page.midY)
-    for row in -2 ... rows + 2 {
-        for column in -2 ... columns + 2 {
-            let top = page.minY + Double(row) * Characters.cellHeight
-            let t = (top - page.minY + Characters.cellHeight / 2) / page.height
-            let density = Characters.densityTop + (Characters.densityBottom - Characters.densityTop) * t
-            let step = density * Double(Characters.ramp.count - 1) + (hash(column, row) - 0.5) * Characters.dither
-            let level = Characters.ramp[max(0, min(Characters.ramp.count - 1, Int(step.rounded())))]
-            let character = level[Int(hash(column + 7, row + 13) * Double(level.count)) % level.count]
-            if character == " " { continue }
-            let line = CTLineCreateWithAttributedString(NSAttributedString(string: character, attributes: [
-                kCTFontAttributeName as NSAttributedString.Key: characterFont,
-                kCTForegroundColorAttributeName as NSAttributedString.Key: color,
-            ]))
-            // CoreText draws y up: flip around the baseline. Each character's
-            // ink is centered in its cell, as in the app icon, so the rows
-            // and the columns line up.
-            context.saveGState()
-            context.translateBy(x: page.minX + Double(column) * cellWidth, y: top + Characters.cellHeight * 0.8)
-            context.scaleBy(x: 1, y: -1)
-            context.textPosition = .zero
-            let ink = CTLineGetImageBounds(line, context)
-            context.textPosition = CGPoint(
-                x: cellWidth / Characters.spacing / 2 - ink.midX,
-                y: Characters.cellHeight * 0.28 - ink.midY
-            )
-            CTLineDraw(line, context)
-            context.restoreGState()
-        }
-    }
-}
-
-// MARK: - The masks of the compiled copy
-
-/// A mask for a layer of a group of scale 0.58 (2 pixels a point, layer scale
-/// 0.5 / 0.58) or of the Characters group (scale 1, layer scale 0.5). `draw`
-/// draws in page points, y down, which land in the page's region of the canvas.
-func pageMask(_ draw: (CGContext) -> Void) -> CGImage {
-    let pixels = Int(iconCanvas * 2)
-    let context = CGContext(
-        data: nil, width: pixels, height: pixels, bitsPerComponent: 8, bytesPerRow: 0,
-        space: sRGB, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-    )!
-    // Canvas points, y down; then page points onto the region.
-    context.translateBy(x: 0, y: CGFloat(pixels))
-    context.scaleBy(x: 2, y: -2)
-    context.translateBy(x: region.minX, y: region.minY)
-    context.scaleBy(x: regionScale, y: regionScale)
-    context.translateBy(x: -page.minX, y: -page.minY)
-    context.setFillColor(CGColor(srgbRed: 0.5, green: 0.5, blue: 0.5, alpha: 1))
-    draw(context)
-    return context.makeImage()!
-}
-
-/// The page's characters.
-func charactersMask() -> CGImage {
-    pageMask { drawCharacters(in: $0, color: CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1)) }
-}
-
-/// The pane: the whole page and past it, so that its edges are outside the
-/// page and nothing in the page is bent.
-func paneMask() -> CGImage {
-    pageMask { $0.fill(CGRect(x: -2 * iconCanvas, y: -2 * iconCanvas, width: 5 * iconCanvas, height: 5 * iconCanvas)) }
 }
 
 // MARK: - The glass page
@@ -263,9 +135,8 @@ func requestColor(_ color: CGColor) -> [String: Double] {
     return ["red": components[0], "green": components[1], "blue": components[2]]
 }
 
-/// Compiles a copy of the icon with the page's pane and characters in
-/// place of its own, as Xcode compiles the app's, and returns the path of the
-/// catalog.
+/// Compiles a copy of the icon, as Xcode compiles the app's, and returns the
+/// path of the catalog.
 func compileCatalog() -> String {
     let work = FileManager.default.temporaryDirectory.appendingPathComponent("document-icon-\(getpid())")
     try? FileManager.default.removeItem(at: work)
@@ -273,33 +144,6 @@ func compileCatalog() -> String {
     do {
         try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
         try FileManager.default.copyItem(at: iconURL, to: copy)
-        let jsonURL = copy.appendingPathComponent("icon.json")
-        guard var document = try JSONSerialization.jsonObject(with: Data(contentsOf: jsonURL)) as? [String: Any],
-              var groups = document["groups"] as? [[String: Any]]
-        else { fail("cannot read icon.json") }
-        let masks: [String: CGImage] = ["ascii": charactersMask(), "glass-pane": paneMask()]
-        for group in groups.indices {
-            guard var layers = groups[group]["layers"] as? [[String: Any]],
-                  let groupScale = (groups[group]["position"] as? [String: Any])?["scale"] as? Double
-            else { continue }
-            layers.removeAll { leftOut($0["name"] as? String ?? "") }
-            for layer in layers.indices {
-                guard let name = layers[layer]["name"] as? String, masks[name] != nil else { continue }
-                layers[layer]["image-name"] = "page-\(name).png"
-                // Each mask is 2048 px over the 1024 pt canvas.
-                layers[layer]["position"] = ["scale": 0.5 / groupScale, "translation-in-points": [0, 0]]
-            }
-            groups[group]["layers"] = layers
-        }
-        document["groups"] = groups
-        for (name, image) in masks {
-            let maskURL = copy.appendingPathComponent("Assets/page-\(name).png")
-            guard let destination = CGImageDestinationCreateWithURL(maskURL as CFURL, "public.png" as CFString, 1, nil)
-            else { fail("cannot write \(maskURL.path)") }
-            CGImageDestinationAddImage(destination, image, nil)
-            guard CGImageDestinationFinalize(destination) else { fail("cannot write \(maskURL.path)") }
-        }
-        try JSONSerialization.data(withJSONObject: document).write(to: jsonURL)
     } catch {
         fail("cannot copy the icon: \(error)")
     }
@@ -331,13 +175,9 @@ func renderGlassIcon() -> CGImage {
         "backgroundTop": requestColor(background),
         "backgroundBottom": requestColor(background),
         // Bottom to top, as `AdaptiveIconRequest.layers`: the reverse of
-        // `groups`. Each group takes the fill of the first layer it keeps,
-        // or keeps its own fills when that fill is not a solid color (the
-        // frames' gradients).
-        "layers": icon.groups.reversed().map { group -> Any in
-            guard let solid = group.layers.first(where: { !leftOut($0.name) })!.fill.solid else { return NSNull() }
-            return requestColor(color(solid))
-        },
+        // `groups`. Each group keeps its own fills, its artwork: the page is
+        // the artwork itself.
+        "layers": icon.groups.reversed().map { _ in NSNull() as Any },
         "pixels": renderPixels,
     ]
     let process = Process()

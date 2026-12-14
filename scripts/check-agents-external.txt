@@ -50,7 +50,6 @@ range_to_target
 Contents/Resources/Metadata.appintents/extract.actionsdata
 NSFullScreenMenuItemEverywhere
 PrivateCloudComputeLanguageModel
-ictool
 linkd
 modelmanagerd
 

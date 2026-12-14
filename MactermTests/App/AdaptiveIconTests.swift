@@ -26,38 +26,23 @@ struct AdaptiveIconTests {
         0x26233A, 0xEB6F92, 0x31748F, 0xF6C177, 0x9CCFD8, 0xC4A7E7, 0xEBBCBA, 0xE0DEF4,
         0x6E6A86, 0xEB6F92, 0x31748F, 0xF6C177, 0x9CCFD8, 0xC4A7E7, 0xEBBCBA, 0xE0DEF4,
     ])
-    /// Palette 0 is the background itself.
     private static let gruvboxDark = theme(0x282828, [
         0x282828, 0xCC241D, 0x98971A, 0xD79921, 0x458588, 0xB16286, 0x689D6A, 0xA89984,
         0x928374, 0xFB4934, 0xB8BB26, 0xFABD2F, 0x83A598, 0xD3869B, 0x8EC07C, 0xEBDBB2,
     ])
-    /// A light theme: the black entries stand out from a white background.
+    /// A light theme: its background is white.
     private static let gitHubLight = theme(0xFFFFFF, [
         0x24292F, 0xCF222E, 0x116329, 0x4D2D00, 0x0969DA, 0x8250DF, 0x1B7C83, 0x6E7781,
         0x57606A, 0xA40E26, 0x1A7F37, 0x633C01, 0x218BFF, 0xA475F9, 0x3192AA, 0x8C959F,
     ])
-    /// Palette 15 is dimmer than palette 7 and than every color entry.
-    private static let catppuccinMocha = theme(0x1E1E2E, [
-        0x45475A, 0xF38BA8, 0xA6E3A1, 0xF9E2AF, 0x89B4FA, 0xF5C2E7, 0x94E2D5, 0xBAC2DE,
-        0x585B70, 0xF7AEC2, 0xC2ECBF, 0xFCD682, 0xAECCFC, 0xF398DA, 0xB1EAE1, 0xA6ADC8,
-    ])
-    /// A mid-gray background. Palette 15 is the frame, and palette 0 is
-    /// darker than the background: on the other side of it from the frame.
-    private static let midGray = midGrayTheme(palette3: 0xDCCC94)
-
-    private static func midGrayTheme(palette3: Int) -> AdaptiveIcon.ThemeColors {
-        theme(0x7A7A7A, [
-            0x606060, 0x2A0000, 0x002A00, palette3, 0x00002A, 0x2A002A, 0x003030, 0xA0A0A0,
-            0xB4B4B4, 0x200000, 0x002000, 0x202000, 0x000020, 0x200020, 0x002020, 0xFFFFFF,
-        ])
-    }
 
     /// The bundled icon, as `AppIcon.icon/icon.json` in the repo (the source
     /// Xcode compiles) declares it: the background fill, and the fill of each
     /// layer that draws (a solid color, or a gradient's top and bottom), in IconRendering's order: groups bottom to top,
     /// the reverse of the file's `groups`, and in each group its layers in the
-    /// reverse of the file's `layers`. A group with no visible layer drops out
-    /// of the compiled icon, so it drops out here too.
+    /// reverse of the file's `layers`. A layer with no fill of its own (the
+    /// icon's glass layer over its artwork) is nil. A group with no visible
+    /// layer drops out of the compiled icon, so it drops out here too.
     private typealias Fill = (top: Color, bottom: Color?)
 
     private static let bundled: (background: Color?, groups: [[Fill?]]) = {
@@ -93,129 +78,47 @@ struct AdaptiveIconTests {
     // MARK: - Paint
 
     /// The rule and the design agree: in the theme the icon is drawn in, the
-    /// adaptive icon is the bundled icon, layer by layer. A layer takes its
-    /// accent's color or gradient, or else its group's color. A redesign that changes a fill,
-    /// a layer or the number of groups fails here until `paint(for:)` follows.
+    /// adaptive icon is the bundled icon. The icon's one group keeps its
+    /// artwork's bundled fills, so the paint carries no layer fill and no
+    /// accent. Only the background is the theme's: in eyesclosed that is the
+    /// icon's own fill. A redesign that changes the number of groups, or the
+    /// icon's background fill, fails here until `paint(for:)` follows.
     @Test
     func eyesclosedPaintsTheBundledIconsOwnColors() throws {
         let paint = try #require(AdaptiveIcon.paint(for: Self.eyesclosed))
         let groups = Self.bundled.groups
         #expect(groups.count == paint.layers.count, "AppIcon.icon draws \(groups.count) groups")
-        for (group, fills) in groups.enumerated() where group < paint.layers.count {
-            for (element, fill) in fills.enumerated() {
-                let accent = paint.accents.first { $0.group == group && $0.element == element }
-                // A group that keeps its bundled fills has nothing to compare.
-                guard let painted = accent?.color ?? paint.layers[group] else { continue }
-                let bundled = try #require(fill, "layer \(element) of group \(group) has no solid or gradient fill")
-                #expect(Self.close(painted, bundled.top), "group \(group), layer \(element): painted \(painted), bundled \(bundled.top)")
-                #expect(bundled.bottom == nil, "group \(group), layer \(element): painted a solid color over a bundled gradient")
-            }
-        }
-        for accent in paint.accents {
-            #expect(
-                groups.indices.contains(accent.group) && groups[accent.group].indices.contains(accent.element),
-                "no layer for \(accent)"
-            )
-        }
+        #expect(paint.layers.allSatisfy { $0 == nil }, "the icon's groups keep their bundled fills")
+        #expect(paint.accents.isEmpty, "the icon's groups keep their bundled fills")
         let background = try #require(Self.bundled.background)
         #expect(Self.close(paint.backgroundTop, background), "painted \(paint.backgroundTop), bundled \(background)")
-        // eyesclosed's background, and its lid, its own palette 0.
+        #expect(paint.backgroundBottom == paint.backgroundTop, "the icon's background is flat")
+        // eyesclosed's background is the icon's own fill.
         #expect(Self.close(paint.backgroundTop, Self.hex(0x111214)))
-        #expect(try Self.close(#require(paint.layers[1]), Self.hex(0x383B4A)))
     }
 
-    /// The cross is the theme's white, palette 7, in every theme, a light one
-    /// too. The cross's shade is black.
+    /// Every theme paints only its own background, behind the icon's glass:
+    /// the artwork keeps its bundled fills, and the theme shows through the
+    /// group's glass. A light theme is no exception: its white background is
+    /// the backdrop.
     @Test
-    func theCrossIsTheThemesWhite() throws {
+    func everyThemePaintsItsBackgroundBehindTheArtwork() throws {
         for theme in [Self.eyesclosed, Self.rosePine, Self.gruvboxDark, Self.gitHubLight] {
-            let paint = try #require(AdaptiveIcon.paint(for: theme))
-            let cross = try #require(paint.accents.first { $0.group == AdaptiveIcon.crossGroup && $0.element == AdaptiveIcon.crossElement })
-            #expect(cross.color == theme.palette[7])
-            let shade = try #require(paint.accents
-                .first { $0.group == AdaptiveIcon.charactersGroup && $0.element == AdaptiveIcon.crossShadeElement })
-            #expect(shade.color == AdaptiveIcon.crossShade)
-        }
-    }
-
-    /// The frames keep their bundled fills in every theme, a light one too.
-    @Test
-    func theFramesKeepTheBundledFills() throws {
-        for theme in [Self.eyesclosed, Self.rosePine, Self.gruvboxDark, Self.gitHubLight, Self.catppuccinMocha, Self.midGray] {
-            let paint = try #require(AdaptiveIcon.paint(for: theme))
-            #expect(paint.layers[2] == nil)
-            #expect(paint.layers[3] == nil)
-            #expect(!paint.accents.contains { $0.group >= 2 })
-        }
-    }
-
-    /// The screen fades from the theme's lid, palette 0 itself in
-    /// eyesclosed, Rose Pine and Catppuccin Mocha, to its background. The
-    /// glass pane over the characters is the lid.
-    @Test
-    func theScreenFadesFromPalette0ToTheBackground() throws {
-        for theme in [Self.eyesclosed, Self.rosePine, Self.catppuccinMocha] {
             let paint = try #require(AdaptiveIcon.paint(for: theme))
             #expect(paint.backgroundTop == theme.background)
             #expect(paint.backgroundBottom == theme.background)
-            #expect(paint.layers[1] == theme.palette[0])
-            let gradient = try #require(paint.accents
-                .first { $0.group == AdaptiveIcon.charactersGroup && $0.element == AdaptiveIcon.screenGradientElement })
-            #expect(gradient.color == theme.palette[0])
+            #expect(paint.layers.allSatisfy { $0 == nil })
+            #expect(paint.accents.isEmpty)
         }
     }
 
-    /// Gruvbox's palette 0 is its background, so its lid is palette 8.
+    /// With no palette the theme cannot be read, and there is no paint. A
+    /// flat palette is no obstacle: the paint is only the background.
     @Test
-    func aPalette0AtTheBackgroundTakesTheNextGray() throws {
-        let paint = try #require(AdaptiveIcon.paint(for: Self.gruvboxDark))
-        #expect(paint.layers[1] == Self.gruvboxDark.palette[8])
-    }
-
-    /// The lid steps toward the side of the gray that stands out most: darker
-    /// than GitHub Light's white, and lighter than the mid-gray background,
-    /// whose palette 0 is on the other side.
-    @Test
-    func theLidStepsTowardTheFrontGray() throws {
-        let light = try #require(AdaptiveIcon.paint(for: Self.gitHubLight)?.layers[1])
-        #expect(AdaptiveIcon.lightness(light) < AdaptiveIcon.lightness(Self.gitHubLight.background))
-        let mid = try #require(AdaptiveIcon.paint(for: Self.midGray)?.layers[1])
-        #expect(AdaptiveIcon.lightness(mid) > AdaptiveIcon.lightness(Self.midGray.background))
-    }
-
-    /// The characters are one color, the theme's blue: no layer of their
-    /// group has a color of its own but the screen's gradient and the cross's
-    /// shade.
-    @Test
-    func theCharactersAreTheThemesBlue() throws {
-        for theme in [Self.eyesclosed, Self.rosePine, Self.gruvboxDark, Self.gitHubLight, Self.catppuccinMocha, Self.midGray] {
-            let paint = try #require(AdaptiveIcon.paint(for: theme))
-            #expect(paint.layers[AdaptiveIcon.charactersGroup] == theme.palette[4])
-            let accents = paint.accents.filter { $0.group == AdaptiveIcon.charactersGroup }
-            #expect(accents.map(\.element) == [AdaptiveIcon.screenGradientElement, AdaptiveIcon.crossShadeElement])
-        }
-    }
-
-    /// With no gray apart from the background there is no ramp, and no paint.
-    @Test
-    func aThemeWithNoContrastPaintsNothing() {
+    func aThemeWithNoPalettePaintsNothing() {
+        #expect(AdaptiveIcon.paint(for: AdaptiveIcon.ThemeColors(background: Self.hex(0), palette: [])) == nil)
         let flat = AdaptiveIcon.ThemeColors(background: Self.hex(0x808080), palette: Array(repeating: Self.hex(0x808080), count: 16))
-        #expect(AdaptiveIcon.paint(for: flat) == nil)
-        #expect(AdaptiveIcon
-            .paint(for: AdaptiveIcon.ThemeColors(background: Self.hex(0), palette: [])) == nil)
-    }
-
-    @Test
-    func lightnessRunsFromBlackToWhite() {
-        #expect(abs(AdaptiveIcon.lightness(Self.hex(0x000000))) < 1e-6)
-        #expect(abs(AdaptiveIcon.lightness(Self.hex(0xFFFFFF)) - 1) < 1e-3)
-        #expect(AdaptiveIcon.lightness(Self.hex(0x696D7D)) < AdaptiveIcon.lightness(Self.hex(0x9A9DAE)))
-    }
-
-    @Test
-    func mixIsLinearPerComponent() {
-        let mixed = AdaptiveIcon.mix(Color(red: 1, green: 0.5, blue: 0), into: Color(red: 0, green: 0.5, blue: 1), amount: 0.25)
-        #expect(mixed == Color(red: 0.25, green: 0.5, blue: 0.75))
+        #expect(AdaptiveIcon.paint(for: flat)?.backgroundTop == Self.hex(0x808080))
     }
 
     // MARK: - Icon style
@@ -261,16 +164,6 @@ struct AdaptiveIconTests {
     }
 
     // MARK: - Preview
-
-    /// The preview shows a line only for an exception that the toggle does
-    /// not explain. A run that cannot render shows no error text.
-    @Test
-    func thePreviewExplainsOnlyTheExceptions() {
-        #expect(AdaptiveIcon.StandIn.disabled.previewLine == nil)
-        #expect(AdaptiveIcon.StandIn.unavailable.previewLine == nil)
-        #expect(AdaptiveIcon.StandIn.iconStyle.previewLine == nil)
-        #expect(AdaptiveIcon.StandIn.noLidGray.previewLine == "Your theme has no gray color to paint the icon with.")
-    }
 
     /// Both sides show where the system draws both and the app can read the
     /// colors of both. Otherwise only the side that the Dock shows.

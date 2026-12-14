@@ -13,9 +13,6 @@ struct AdaptiveIconRendererTests {
         backgroundBottom: .init(red: 0.098, green: 0.090, blue: 0.141),
         layers: [
             .init(red: 0.231, green: 0.216, blue: 0.322),
-            .init(red: 0.118, green: 0.110, blue: 0.180),
-            .init(red: 0.098, green: 0.090, blue: 0.141),
-            .init(red: 0.878, green: 0.871, blue: 0.957),
         ],
         pixels: 256
     )
@@ -154,56 +151,42 @@ struct AdaptiveIconRendererTests {
             FileManager.default.isExecutableFile(atPath: AdaptiveIconRenderer.bundledHelperURL.path),
             "the test host has no Contents/Helpers/macterm-icon-renderer"
         )
-        // Each group gets a pure color of its own, so a group that takes
-        // another one's fill (IconRendering changed its order) shows. The
-        // characters, at the bottom, are violet: the screen check below
-        // stays true where they cover it. The glass pane over them is the
-        // screen's own violet, as `AdaptiveIcon.paint` paints it. The cross,
-        // a layer of its own in the pane's group, is green.
+        // The icon's one group keeps its artwork: the request paints no layer
+        // fill. The backdrop is the requested dark violet, which shows
+        // through the group's glass behind the artwork.
         var request = Self.request
-        request.layers = [
-            .init(red: 0.5, green: 0, blue: 1),
-            request.backgroundTop,
-            .init(red: 1, green: 0, blue: 0),
-            .init(red: 0, green: 0, blue: 1),
-        ]
-        request.accents = [.init(
-            group: AdaptiveIcon.crossGroup,
-            element: AdaptiveIcon.crossElement,
-            color: .init(red: 0, green: 1, blue: 0)
-        )]
+        request.layers = [nil]
         let result = await AdaptiveIconRenderer.render(request, timeout: 45)
         let png = try result.get()
         let image = try #require(NSBitmapImageRep(data: png))
         // The body fills 824/1024 of the canvas: the corner is empty, and the
-        // screen inside the frame is the requested dark violet. (180, 180) is
-        // clear of the frame, whose glass macOS 26 draws translucent.
+        // artwork's body is opaque at its middle.
         let corner = image.colorAt(x: 4, y: 4)?.alphaComponent ?? 1
-        let screen = image.colorAt(x: 180, y: 180)?.usingColorSpace(.sRGB)
+        let center = image.colorAt(x: 128, y: 128)?.usingColorSpace(.sRGB)
         let onGrid = image.pixelsWide == 256 && image.pixelsHigh == 256 && corner < 0.05
-        let violet = screen.map { $0.alphaComponent > 0.95 && $0.blueComponent > $0.greenComponent } ?? false
-        // One point in each ring, at the top middle: the silver frame blue,
-        // the dark ring red. One point on the cross's upper arm: green.
-        let panes = Self.panePoints.map { point, channel in
-            image.colorAt(x: point.x, y: point.y)?.usingColorSpace(.sRGB).map { Self.dominant($0) == channel && $0.alphaComponent > 0.5 }
-                ?? false
-        }
+        let opaque = (center?.alphaComponent ?? 0) > 0.95
+        // The artwork's white chevron reads light through the glass.
+        let chevron = Self.chevronReadsLight(image)
         // A thrown error reaches the CI log in full, where a comment on
         // #expect does not.
-        if !(onGrid && violet && !panes.contains(false)) { throw RenderSummary(text: Self.describe(image)) }
+        if !(onGrid && opaque && chevron) { throw RenderSummary(text: Self.describe(image)) }
     }
 
-    private enum Channel { case red, green, blue }
-
-    /// The silver frame (blue) and the dark ring (red) at the top middle, at
-    /// 256 px: the body starts at 25 px, the frame spans its first 10 px and
-    /// the ring the next 11. The cross's upper arm (green) runs down at
-    /// x 597 pt of 1024, 145 px (`scripts/app-icon/frame.swift`).
-    private static let panePoints: [((x: Int, y: Int), Channel)] = [((128, 30), .blue), ((128, 41), .red), ((153, 86), .green)]
-
-    private static func dominant(_ color: NSColor) -> Channel {
-        if color.redComponent > color.greenComponent, color.redComponent > color.blueComponent { return .red }
-        return color.greenComponent > color.blueComponent ? .green : .blue
+    /// The white chevron of the artwork reads light through the group's
+    /// glass: a pixel of the middle of the body is much lighter than the dark
+    /// artwork around it. The chevron spans x 280 to 770 and y 245 to 800 of
+    /// the 1024 canvas (`Macterm/AppIcon.icon/Assets/icon-raw.png`), so at
+    /// 256 px the middle of the body is inside it.
+    private static func chevronReadsLight(_ image: NSBitmapImageRep) -> Bool {
+        var brightest = 0.0
+        for y in 80 ..< 180 {
+            for x in 80 ..< 180 {
+                guard let color = image.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { continue }
+                let light = (color.redComponent + color.greenComponent + color.blueComponent) / 3
+                brightest = max(brightest, light)
+            }
+        }
+        return brightest > 0.45
     }
 
     private struct RenderSummary: Error, CustomStringConvertible {
@@ -222,7 +205,7 @@ struct AdaptiveIconRendererTests {
                 bounds = (min(bounds.minX, x), min(bounds.minY, y), max(bounds.maxX, x), max(bounds.maxY, y))
             }
         }
-        let samples = [(128, 40), (128, 128), (180, 180), (128, 220), (72, 90), (96, 90), (116, 90)].map { x, y -> String in
+        let samples = [(128, 40), (128, 128), (180, 180), (128, 220), (131, 94), (131, 164)].map { x, y -> String in
             guard let c = image.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { return "(\(x),\(y)) none" }
             return String(
                 format: "(%d,%d) rgba %.2f %.2f %.2f %.2f",

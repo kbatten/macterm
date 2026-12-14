@@ -13451,22 +13451,6 @@
         }
       }
     },
-    "Your theme has no gray color to paint the icon with." : {
-      "localizations" : {
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "테마에 아이콘을 칠할 회색이 없습니다."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "你的主题没有可用于绘制图标的灰色。"
-          }
-        }
-      }
-    },
     "Zoom Pane" : {
       "localizations" : {
         "ko" : {

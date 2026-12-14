@@ -6,8 +6,7 @@ import SwiftUI
 ///
 /// The images are the ones the app gives the Dock (`AdaptiveIconController`),
 /// never a copy drawn here. While a side renders, its tile keeps its last
-/// image, with no spinner. `AdaptiveIconPreview.Footnote` is the line that
-/// says why the icon is not in the theme's colors.
+/// image, with no spinner.
 struct AdaptiveIconPreview: View {
     private let controller = AdaptiveIconController.shared
 
@@ -44,18 +43,6 @@ struct AdaptiveIconPreview: View {
         switch appearance {
         case .light: Text("Light", comment: "Under the light version of the app icon in Settings → Appearance.")
         case .dark: Text("Dark", comment: "Under the dark version of the app icon in Settings → Appearance.")
-        }
-    }
-
-    /// The last row of the section: why the preview is not in the theme's
-    /// colors (`AdaptiveIcon.StandIn.previewLine`), or nothing.
-    struct Footnote: View {
-        private let controller = AdaptiveIconController.shared
-
-        var body: some View {
-            if let line = controller.preview.standIn?.previewLine {
-                Text(line).settingsSecondaryText()
-            }
         }
     }
 }
